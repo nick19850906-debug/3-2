@@ -43,6 +43,14 @@ class TestSanitizer(unittest.TestCase):
         self.assertNotIn("010-1234-5678", masked)
         self.assertIn("[MASKED]", masked)
 
+    def test_masks_x_api_key_header(self) -> None:
+        raw = 'curl https://copa.codyssey.kr/v1/messages -H "x-api-key: virtual-secret-123456"\n'
+        masked, count = sanitizer.mask_sensitive_info(raw)
+
+        self.assertGreaterEqual(count, 1)
+        self.assertNotIn("virtual-secret-123456", masked)
+        self.assertIn("x-api-key: [MASKED]", masked)
+
     def test_limits_files_and_lines(self) -> None:
         blocks = [
             f"diff --git a/file{i}.py b/file{i}.py\n" + "\n".join(f"+line {j}" for j in range(30))
@@ -116,8 +124,10 @@ class TestAIClient(unittest.TestCase):
                 self.assertIn(expected_text, str(ctx.exception))
 
     def test_single_call_guard(self) -> None:
-        client = ai_client.AIClient(api_key="sk-test-key-12345678901234567890")
-        mock_body = json.dumps({"choices": [{"message": {"content": "feat: 테스트"}}]}).encode("utf-8")
+        client = ai_client.AIClient(api_key="virtual-test-key-1234567890")
+        mock_body = json.dumps(
+            {"content": [{"type": "text", "text": "feat: 테스트"}]}
+        ).encode("utf-8")
 
         class _FakeResponse:
             def __enter__(self) -> _FakeResponse:
@@ -136,6 +146,90 @@ class TestAIClient(unittest.TestCase):
 
             with self.assertRaises(ai_client.AIClientError):
                 client.generate("sys", "usr")
+
+    def test_resolve_endpoint_url_for_copa_base_urls(self) -> None:
+        self.assertEqual(
+            ai_client.resolve_endpoint_url("https://copa.codyssey.kr", "anthropic"),
+            "https://copa.codyssey.kr/v1/messages",
+        )
+        self.assertEqual(
+            ai_client.resolve_endpoint_url("https://copa.codyssey.kr/v1", "anthropic"),
+            "https://copa.codyssey.kr/v1/messages",
+        )
+        self.assertEqual(
+            ai_client.resolve_endpoint_url("https://copa.codyssey.kr", "openai"),
+            "https://copa.codyssey.kr/v1/chat/completions",
+        )
+        self.assertEqual(
+            ai_client.resolve_endpoint_url("https://copa.codyssey.kr/v1", "openai"),
+            "https://copa.codyssey.kr/v1/chat/completions",
+        )
+
+    def test_default_anthropic_messages_api_call(self) -> None:
+        captured: dict[str, object] = {}
+        mock_body = json.dumps(
+            {"content": [{"type": "text", "text": "feat: COPA 연동"}]}
+        ).encode("utf-8")
+
+        class _FakeResponse:
+            def __enter__(self) -> _FakeResponse:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def read(self) -> bytes:
+                return mock_body
+
+        def _fake_urlopen(req: object, timeout: int = 30) -> _FakeResponse:
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResponse()
+
+        client = ai_client.AIClient(api_key="virtual-test-key")
+        with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            result = client.generate("시스템 규칙", "유저 diff", max_tokens=256)
+
+        self.assertEqual(result, "feat: COPA 연동")
+        self.assertEqual(captured["url"], "https://copa.codyssey.kr/v1/messages")
+        headers = captured["headers"]
+        self.assertEqual(headers["x-api-key"], "virtual-test-key")
+        self.assertEqual(headers["anthropic-version"], "2023-06-01")
+        body = captured["body"]
+        self.assertEqual(body["model"], "claude-sonnet-4")
+        self.assertEqual(body["max_tokens"], 256)
+        self.assertEqual(body["system"], "시스템 규칙")
+        self.assertEqual(body["messages"], [{"role": "user", "content": "유저 diff"}])
+
+    def test_openai_compatible_copa_call(self) -> None:
+        captured: dict[str, object] = {}
+        mock_body = json.dumps(
+            {"choices": [{"message": {"content": "feat: OpenAI 호환"}}]}
+        ).encode("utf-8")
+
+        class _FakeResponse:
+            def __enter__(self) -> _FakeResponse:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+            def read(self) -> bytes:
+                return mock_body
+
+        def _fake_urlopen(req: object, timeout: int = 30) -> _FakeResponse:
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            return _FakeResponse()
+
+        client = ai_client.AIClient(api_key="virtual-test-key")
+        with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            result = client.generate("시스템 규칙", "유저 diff", model="gpt-4o-mini")
+
+        self.assertEqual(result, "feat: OpenAI 호환")
+        self.assertEqual(captured["url"], "https://copa.codyssey.kr/v1/chat/completions")
+        self.assertEqual(captured["headers"]["authorization"], "Bearer virtual-test-key")
 
 
 class TestGitUtilsAndCLI(unittest.TestCase):

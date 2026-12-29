@@ -10,8 +10,11 @@ ai_client.py - 외부 AI API 인증 검증, 1회 호출 및 예외 처리 모듈
 [기술 특징]
 - 별도 외부 라이브러리 없이 Python 기본 표준 라이브러리(`urllib.request`, `json`)만 사용해
   추가 설치 오류 없이 즉시 실행됩니다.
-- OpenAI 호환 Chat Completions API(기본값: `gpt-4o-mini`)와
-  Google Gemini REST API(`gemini-*` 모델 또는 `AIza...` 키 자동 인식)를 모두 지원합니다.
+- 기본 게이트웨이는 코디세이 COPA API(`https://copa.codyssey.kr`)이며,
+  1) Anthropic Messages API (`POST /v1/messages`, 기본 모델: `claude-sonnet-4`)
+  2) OpenAI 호환 Chat Completions API (`POST /v1/chat/completions`, 예: `gpt-4o-mini`)
+  3) Google Gemini REST API (`AIza...` 키 + `gemini-*` 모델 사용 시)
+  를 모두 지원합니다.
 """
 
 from __future__ import annotations
@@ -25,9 +28,11 @@ import urllib.request
 
 
 # [1구역] 기본 설정 상수
+DEFAULT_API_BASE_URL = "https://copa.codyssey.kr"
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_GEMINI_MODEL = "gemini-2.0-flash"
-DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1/chat/completions"
+ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_TIMEOUT_SECONDS = 30
 
 MISSING_API_KEY_MESSAGE = (
@@ -57,17 +62,68 @@ def get_validated_api_key() -> str:
     return api_key
 
 
-# [4구역] 사용할 모델 및 API 제공자 자동 결정 함수
+# [4구역] 모델명, API 규격(provider), 엔드포인트 URL 결정 함수
 def resolve_model_name(requested_model: str | None, api_key: str) -> str:
     """
-    사용자가 `--model`을 지정하면 그대로 사용하고,
-    지정하지 않았을 때는 키 접두사(`AIza...`)를 보고 Gemini/OpenAI 기본 모델을 자동 선택합니다.
+    사용할 AI 모델명을 우선순위에 따라 결정합니다.
+    1) CLI `--model` 인자
+    2) 환경변수 `AI_API_MODEL`
+    3) `AIza...` 키 접두사 -> Gemini 기본 모델
+    4) 기본값 -> `claude-sonnet-4` (COPA Anthropic Messages API)
     """
     if requested_model and requested_model.strip():
         return requested_model.strip()
+
+    env_model = os.environ.get("AI_API_MODEL", "").strip()
+    if env_model:
+        return env_model
+
     if api_key.startswith("AIza"):
         return DEFAULT_GEMINI_MODEL
-    return DEFAULT_OPENAI_MODEL
+    return DEFAULT_ANTHROPIC_MODEL
+
+
+def resolve_provider(model: str, base_url: str, api_key: str) -> str:
+    """
+    모델명과 Base URL, 키 접두사를 보고 어떤 API 규격으로 요청할지 결정합니다.
+    반환값: "anthropic" | "gemini" | "openai"
+    """
+    normalized_model = model.lower()
+    normalized_base = base_url.rstrip("/")
+
+    if normalized_model.startswith("claude") or normalized_base.endswith("/messages"):
+        return "anthropic"
+    if (
+        normalized_model.startswith("gemini")
+        and api_key.startswith("AIza")
+        and normalized_base == DEFAULT_API_BASE_URL
+    ):
+        return "gemini"
+    return "openai"
+
+
+def resolve_endpoint_url(base_url: str, provider: str) -> str:
+    """
+    Base URL이 `https://copa.codyssey.kr`이든 `https://copa.codyssey.kr/v1`이든
+    provider에 맞는 정확한 요청 경로를 자동으로 조합해 반환합니다.
+    """
+    base = base_url.rstrip("/")
+
+    if provider == "anthropic":
+        if base.endswith("/messages"):
+            return base
+        if base.endswith("/v1"):
+            return f"{base}/messages"
+        return f"{base}/v1/messages"
+
+    if provider == "openai":
+        if base.endswith("/chat/completions"):
+            return base
+        if base.endswith("/v1"):
+            return f"{base}/chat/completions"
+        return f"{base}/v1/chat/completions"
+
+    return base
 
 
 # [5구역] AI API 클라이언트 클래스 (1회 실행당 최대 1회 호출 보장)
@@ -84,7 +140,7 @@ class AIClient:
         self.base_url = (
             base_url
             or os.environ.get("AI_API_BASE_URL", "").strip()
-            or DEFAULT_OPENAI_BASE_URL
+            or DEFAULT_API_BASE_URL
         )
         self.timeout = timeout
         self.call_count = 0  # 이번 실행에서 AI API를 몇 번 호출했는지 기록
@@ -107,19 +163,25 @@ class AIClient:
             )
 
         resolved_model = resolve_model_name(model, self.api_key)
-        use_gemini = (
-            resolved_model.lower().startswith("gemini")
-            and self.base_url == DEFAULT_OPENAI_BASE_URL
-        )
+        provider = resolve_provider(resolved_model, self.base_url, self.api_key)
 
         print(
             f"[INFO] AI API 호출 시작 "
-            f"(model={resolved_model}, temperature={temperature}, max_tokens={max_tokens})"
+            f"(provider={provider}, model={resolved_model}, "
+            f"temperature={temperature}, max_tokens={max_tokens})"
         )
 
         self.call_count += 1
 
-        if use_gemini:
+        if provider == "anthropic":
+            text = self._call_anthropic_api(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                model=resolved_model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+        elif provider == "gemini":
             text = self._call_gemini_api(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
@@ -139,7 +201,58 @@ class AIClient:
         print(f"[INFO] AI API 호출 완료 (이번 실행 누적 호출 횟수: {self.call_count}회)")
         return text
 
-    # [5-1] OpenAI 호환 Chat Completions REST API 호출
+    # [5-1] Anthropic Messages REST API 호출 (COPA 기본 규격: /v1/messages)
+    def _call_anthropic_api(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        model: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> str:
+        url = resolve_endpoint_url(self.base_url, "anthropic")
+
+        # Anthropic API는 temperature가 0.0~1.0 범위이므로 초과 시 안전하게 보정합니다.
+        effective_temperature = temperature
+        if temperature > 1.0:
+            print("[INFO] Anthropic 모델은 temperature 최대 1.0까지 지원하여 1.0으로 보정합니다.")
+            effective_temperature = 1.0
+
+        # Anthropic 규격: system은 최상위 필드, max_tokens 필수
+        payload = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": effective_temperature,
+            "system": system_prompt,
+            "messages": [{"role": "user", "content": user_prompt}],
+        }
+        headers = {
+            "x-api-key": self.api_key,
+            "anthropic-version": ANTHROPIC_VERSION,
+            "content-type": "application/json",
+        }
+        data = self._post_json(url, payload, headers)
+
+        # Anthropic 응답은 choices가 아니라 content 블록 배열로 내려옵니다.
+        content_blocks = data.get("content")
+        if not isinstance(content_blocks, list):
+            raise AIClientError(
+                "Anthropic API 응답 형식이 예상과 다릅니다. 모델명 또는 엔드포인트 설정을 확인해 주세요."
+            )
+
+        texts = [
+            block["text"]
+            for block in content_blocks
+            if isinstance(block, dict)
+            and block.get("type") == "text"
+            and isinstance(block.get("text"), str)
+        ]
+        content = "".join(texts).strip()
+        if not content:
+            raise AIClientError("Anthropic API가 빈 응답을 반환했습니다.")
+        return content
+
+    # [5-2] OpenAI 호환 Chat Completions REST API 호출 (/v1/chat/completions)
     def _call_openai_compatible_api(
         self,
         system_prompt: str,
@@ -148,6 +261,7 @@ class AIClient:
         temperature: float,
         max_tokens: int,
     ) -> str:
+        url = resolve_endpoint_url(self.base_url, "openai")
         payload = {
             "model": model,
             "temperature": temperature,
@@ -161,7 +275,7 @@ class AIClient:
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.api_key}",
         }
-        data = self._post_json(self.base_url, payload, headers)
+        data = self._post_json(url, payload, headers)
 
         try:
             content = data["choices"][0]["message"]["content"]
@@ -174,7 +288,7 @@ class AIClient:
             raise AIClientError("AI API가 빈 응답을 반환했습니다.")
         return content.strip()
 
-    # [5-2] Google Gemini generateContent REST API 호출
+    # [5-3] Google Gemini generateContent REST API 호출
     def _call_gemini_api(
         self,
         system_prompt: str,
@@ -214,7 +328,7 @@ class AIClient:
             raise AIClientError("Gemini API가 빈 응답을 반환했습니다.")
         return content.strip()
 
-    # [5-3] HTTP POST 요청 및 상태 코드별 예외 분기 처리
+    # [5-4] HTTP POST 요청 및 상태 코드별 예외 분기 처리
     def _post_json(
         self,
         url: str,

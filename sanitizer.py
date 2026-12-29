@@ -33,11 +33,11 @@ _SENSITIVE_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b"), "[MASKED]"),
     # HTTP Authorization Bearer 토큰
     ("bearer_token", re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/-]{15,}"), r"\1[MASKED]"),
-    # 일반 변수 할당 형태의 시크릿 (예: API_KEY="...", password: ...)
+    # 일반 변수 할당 및 헤더 형태의 시크릿 (예: API_KEY="...", x-api-key: ..., password: ...)
     (
         "generic_secret",
         re.compile(
-            r"""(?i)\b(api[_-]?key|secret[_-]?key|access[_-]?token|password|passwd)\b(\s*[:=]\s*['"]?)([A-Za-z0-9_./+=-]{8,})(['"]?)"""
+            r"""(?i)\b(x-api-key|api[_-]?key|secret[_-]?key|access[_-]?token|password|passwd)\b(\s*[:=]\s*['"]?)([A-Za-z0-9_./+=-]{8,})(['"]?)"""
         ),
         r"\1\2[MASKED]\4",
     ),

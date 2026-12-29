@@ -6,7 +6,7 @@
 ![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
 ![stdlib only](https://img.shields.io/badge/dependencies-stdlib%20only-success)
 ![evaluate](https://img.shields.io/badge/evaluate--mission-4%2F4%20PASS-brightgreen)
-![tests](https://img.shields.io/badge/unittest-12%20passed-brightgreen)
+![tests](https://img.shields.io/badge/unittest-16%20passed-brightgreen)
 
 > **안전 범위 안내**: 본 도구는 로컬 **초안 출력 전용**입니다. `git commit`, `git push`, GitHub PR 생성 API 등 원격 저장소 자동 반영 기능은 수행하지 않습니다.
 
@@ -52,10 +52,10 @@ API 키는 보안을 위해 코드에 하드코딩하지 않고 환경변수 `AI
 | **Windows PowerShell** | `$env:AI_API_KEY="YOUR_KEY"` |
 | **macOS / Linux (`bash`, `zsh`)** | `export AI_API_KEY="YOUR_KEY"` |
 
-> **지원 API 자동 인식 안내**
-> - 기본값은 OpenAI 호환 Chat Completions API(`gpt-4o-mini`)입니다.
-> - `AI_API_KEY`가 `AIza...`로 시작하거나 `--model gemini-2.0-flash`처럼 `gemini` 계열 모델을 지정하면 **Google Gemini REST API**로 자동 연동됩니다.
-> - OpenRouter·사내 프록시 등 OpenAI 호환 엔드포인트는 환경변수 `AI_API_BASE_URL`로 변경할 수 있습니다.
+> **지원 API 안내 (코디세이 COPA 게이트웨이 기본 연동)**
+> - 기본 Base URL은 `https://copa.codyssey.kr`이며, 기본 규격은 **Anthropic Messages API**(`POST /v1/messages`, 기본 모델 `claude-sonnet-4`, `x-api-key` + `anthropic-version: 2023-06-01`)입니다.
+> - `--model gpt-4o-mini`처럼 OpenAI 호환 모델을 지정하면 `https://copa.codyssey.kr/v1/chat/completions` 경로로 자동 전환됩니다.
+> - `AIza...` 키 + `gemini-*` 모델 사용 시 Google Gemini REST API로 연동되며, `AI_API_BASE_URL` / `AI_API_MODEL` 환경변수로 기본 엔드포인트와 모델을 바꿀 수 있습니다.
 
 ---
 
@@ -73,7 +73,10 @@ python main.py pr
 python main.py commit --safe-mode --temperature 0.2 --max-tokens 300
 
 :: PR 초안 생성 (모델·온도·토큰 직접 지정)
-python main.py pr --model gpt-4o-mini --temperature 0.7 --max-tokens 600 --safe-mode
+python main.py pr --model claude-sonnet-4 --temperature 0.7 --max-tokens 600 --safe-mode
+
+:: OpenAI 호환 모델로 전환해서 실행
+python main.py commit --model gpt-4o-mini --safe-mode
 
 :: 파라미터 비교 테스트
 python main.py commit --temperature 0.1 --max-tokens 200 --safe-mode
@@ -84,7 +87,7 @@ python main.py commit --temperature 0.9 --max-tokens 500 --safe-mode
 
 | 옵션 | 기본값 | 허용 범위 / 동작 | 설명 |
 | :--- | :--- | :--- | :--- |
-| `--model` | `gpt-4o-mini` (`AIza` 키: `gemini-2.0-flash`) | 모델명 문자열 | 호출할 AI 모델 지정 |
+| `--model` | `claude-sonnet-4` (`AIza` 키: `gemini-2.0-flash`) | 모델명 문자열 | 호출할 AI 모델 지정 (예: `claude-sonnet-4`, `gpt-4o-mini`) |
 | `--temperature` | `0.3` | `0.0` ~ `2.0` | 응답 창의성 조절 (낮을수록 일관적) |
 | `--max-tokens` | `500` | 최소 `50` 이상 | AI 응답 최대 토큰 수 제한 |
 | `--safe-mode` | `False` | 플래그 (`store_true`) | 민감정보 `[MASKED]` 치환 + diff 10개 파일 / 200줄 제한 |
@@ -104,7 +107,7 @@ python main.py commit --temperature 0.9 --max-tokens 500 --safe-mode
 ├── requirements.txt         # 의존성 안내 (Python 3.10+ 표준 라이브러리 전용)
 ├── README.md                # 프로젝트 가이드 및 출력 예시
 ├── tests/
-│   └── test_generator.py    # 핵심 모듈 및 CLI 흐름 단위 테스트 (12개)
+│   └── test_generator.py    # 핵심 모듈 및 CLI 흐름 단위 테스트 (16개)
 ├── scripts/
 │   └── evaluate-mission.py  # 과제 3-2 요구사항 자동 점검 스크립트
 └── docs/
@@ -127,7 +130,7 @@ python main.py commit --temperature 0.9 --max-tokens 500 --safe-mode
 ### 1) 커밋 메시지 생성 성공 (`python main.py commit --safe-mode`)
 ```text
 [INFO] --safe-mode 적용: 민감정보 1건 마스킹, 파일 2/2개, 줄 48/48줄 전송
-[INFO] AI API 호출 시작 (model=gpt-4o-mini, temperature=0.3, max_tokens=500)
+[INFO] AI API 호출 시작 (provider=anthropic, model=claude-sonnet-4, temperature=0.3, max_tokens=500)
 [INFO] AI API 호출 완료 (이번 실행 누적 호출 횟수: 1회)
 
 -- Commit Message ---
@@ -140,7 +143,7 @@ feat: 사용자 입력 검증 및 민감정보 마스킹 로직 추가
 
 ### 2) PR 초안 생성 성공 (`python main.py pr`)
 ```text
-[INFO] AI API 호출 시작 (model=gpt-4o-mini, temperature=0.3, max_tokens=500)
+[INFO] AI API 호출 시작 (provider=anthropic, model=claude-sonnet-4, temperature=0.3, max_tokens=500)
 [INFO] AI API 호출 완료 (이번 실행 누적 호출 횟수: 1회)
 
 -- PR Title ---
@@ -193,7 +196,7 @@ feat: CLI 기반 AI 커밋 메시지 및 PR 초안 생성기 구현
 | **OpenAI API Key** | `sk-...`, `sk-proj-...` | `[MASKED]` |
 | **Google / Gemini Key** | `AIza...` | `[MASKED]` |
 | **GitHub / AWS / Slack 토큰** | `ghp_...` 등, `AKIA...`, `xox[baprs]-...` | `[MASKED]` |
-| **Bearer / 일반 시크릿** | `Bearer ...`, `api_key=...`, `password=...` | `[MASKED]` |
+| **Bearer / 일반 시크릿** | `Bearer ...`, `x-api-key: ...`, `api_key=...`, `password=...` | `[MASKED]` |
 | **이메일 / 전화번호** | `user@domain.com`, `010-1234-5678` 등 | `[MASKED]` |
 | **diff 전송량 제한** | 최대 **10개 파일** / 최대 **200줄** | 초과분 절단 + `[SAFE-MODE TRUNCATED]` 안내 |
 
@@ -213,7 +216,7 @@ cd C:\Users\domod\3-2-ai-git-generator
 | 검증 항목 | 명령어 | 기대 결과 |
 | :--- | :--- | :--- |
 | ✅ 과제 자동 점검 | `python scripts\evaluate-mission.py` | `총 결과: 4/4 PASS` |
-| 🧪 단위 테스트 | `python -m unittest discover -s tests -v` | `Ran 12 tests ... OK` |
+| 🧪 단위 테스트 | `python -m unittest discover -s tests -v` | `Ran 16 tests ... OK` |
 | 🔑 API Key 누락 | `set AI_API_KEY=` 후 `python main.py commit` | `[ERROR]` 안내 및 `EXIT_CODE=1` |
 | 📝 커밋 초안 생성 | `python main.py commit --safe-mode` | `-- Commit Message ---` 구분선 출력 |
 | 🔀 PR 초안 생성 | `python main.py pr --safe-mode` | `-- PR Title ---`, `-- PR Body ---` 출력 |

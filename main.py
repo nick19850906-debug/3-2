@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--model",
         type=str,
         default=None,
-        help="사용할 AI 모델명 (기본값: gpt-4o-mini, AIza 키 사용 시 gemini-2.0-flash 자동 선택)",
+        help="사용할 AI 모델명 (기본값: claude-sonnet-4, OpenAI 호환 모델 예: gpt-4o-mini)",
     )
     common_parser.add_argument(
         "--temperature",
