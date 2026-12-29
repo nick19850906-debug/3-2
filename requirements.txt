@@ -1,0 +1,4 @@
+# Python 3.10+ 표준 라이브러리(argparse, subprocess, re, urllib.request, json)만 사용하여
+# 별도의 외부 패키지 설치 없이 바로 실행할 수 있도록 구성했습니다.
+#
+# pip install -r requirements.txt 실행 시 오류 없이 정상 통과됩니다.
